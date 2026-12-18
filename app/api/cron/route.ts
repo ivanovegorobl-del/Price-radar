@@ -6,12 +6,37 @@ const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
 
+async function getSteamPriceRub(url: string | null): Promise<number | null> {
+  if (!url) return null;
+
+  const match = url.match(/store\.steampowered\.com\/app\/(\d+)/i);
+  if (!match) return null;
+
+  const appId = match[1];
+
+  try {
+    const apiUrl = `https://steampowered.com{appId}&cc=ru&filters=price_overview`;
+    const res = await fetch(apiUrl, { cache: 'no-store' });
+    const data = await res.json();
+
+    const priceOverview = data?.[appId]?.data?.price_overview;
+    if (priceOverview && typeof priceOverview.final === 'number') {
+      // Steam отдаёт цену в копейках, переводим в рубли
+      return Math.round(priceOverview.final / 100);
+    }
+  } catch (e) {
+    console.error('Ошибка получения цены Steam:', e);
+  }
+
+  return null;
+}
+
 export async function GET() {
   const botToken = process.env.TELEGRAM_BOT_TOKEN;
 
   if (!botToken) {
     return NextResponse.json(
-      { error: 'Не задан TELEGRAM_BOT_TOKEN в .env.local' },
+      { error: 'Не задан TELEGRAM_BOT_TOKEN' },
       { status: 500 }
     );
   }
@@ -29,14 +54,27 @@ export async function GET() {
   const errors: string[] = [];
 
   for (const alert of alerts || []) {
-    const simulatedCurrentPrice = alert.current_price ?? alert.target_price;
+    // 1. Пробуем узнать реальную цену из Steam по ссылке
+    const steamPrice = await getSteamPriceRub(alert.payment_url);
 
-    if (simulatedCurrentPrice <= alert.target_price) {
+    // Если это ссылка на Steam — обновляем текущую цену в базе в любом случае
+    if (steamPrice !== null) {
+      await supabase
+        .from('price_alerts')
+        .update({ current_price: steamPrice })
+        .eq('id', alert.id);
+    }
+
+    // Определяем актуальную цену для сравнения (если не Steam — берём current_price из базы)
+    const actualPrice = steamPrice ?? alert.current_price;
+
+    // Если актуальная цена известна и она меньше или равна целевой — шлём уведомление
+    if (actualPrice !== null && actualPrice <= alert.target_price) {
       const text = [
         `🎯 *Цена достигла цели!*`,
         ``,
         `📦 *Товар:* ${alert.item_name}`,
-        `💰 *Текущая цена:* ${simulatedCurrentPrice} ₽ (цель: ${alert.target_price} ₽)`,
+        `💰 *Текущая цена:* ${actualPrice} ₽ (ваша цель: ${alert.target_price} ₽)`,
         alert.payment_url ? `🔗 [Перейти к оплате](${alert.payment_url})` : '',
       ]
         .filter(Boolean)
@@ -62,7 +100,7 @@ export async function GET() {
           .from('price_alerts')
           .update({
             status: 'triggered',
-            current_price: simulatedCurrentPrice,
+            current_price: actualPrice,
           })
           .eq('id', alert.id);
 
