@@ -12,7 +12,25 @@ interface PriceResult {
   source: string;
 }
 
-// Актуальный курс KZT -> RUB (с резервным значением)
+const BANNED_WORDS = [
+  'аккаунт',
+  'account',
+  'аренда',
+  'оффлайн',
+  'offline',
+  'общий',
+  'rent',
+  'пополнение',
+  'dlc',
+  'дополнение',
+];
+
+function isCleanGameOrSub(title?: string): boolean {
+  if (!title) return true;
+  const lower = title.toLowerCase();
+  return !BANNED_WORDS.some((word) => lower.includes(word));
+}
+
 async function getKztToRubRate(): Promise<number> {
   try {
     const host = ['www', 'cbr-xml-daily', 'ru'].join('.');
@@ -27,12 +45,11 @@ async function getKztToRubRate(): Promise<number> {
       }
     }
   } catch {
-    // Используем резервный курс, если ЦБ РФ временно недоступен
+    // Резервный курс при недоступности ЦБ
   }
   return 0.19;
 }
 
-// Источники 1 и 2: Steam РФ (RUB) и Steam Казахстан (KZT -> RUB)
 async function searchSteamRegions(
   itemName: string,
   existingUrl: string | null,
@@ -64,7 +81,6 @@ async function searchSteamRegions(
 
     const gameUrl = existingUrl || `https://${host}/app/${appId}`;
 
-    // Параллельно запрашиваем цену в РФ и Казахстане
     const [ruRes, kzRes] = await Promise.all([
       fetch(
         `https://${host}/api/appdetails?appids=${appId}&cc=ru&filters=price_overview`,
@@ -89,9 +105,8 @@ async function searchSteamRegions(
 
     const kzPrice = kzData?.[appId]?.data?.price_overview?.final;
     if (typeof kzPrice === 'number') {
-      const rubFromKzt = Math.round((kzPrice / 100) * kztRate);
       results.push({
-        price: rubFromKzt,
+        price: Math.round((kzPrice / 100) * kztRate),
         url: gameUrl,
         source: 'Steam КЗ (~₽)',
       });
@@ -103,83 +118,78 @@ async function searchSteamRegions(
   return results;
 }
 
-// Источник 3: Plati.market
-async function searchPlati(itemName: string): Promise<PriceResult | null> {
+async function searchPlati(itemName: string): Promise<PriceResult[]> {
   const host = ['plati', 'market'].join('.');
   try {
     const url = `https://${host}/api/search.ashx?query=${encodeURIComponent(
       itemName
-    )}&pagesize=8&visibleOnly=true&response=json`;
+    )}&pagesize=20&visibleOnly=true&response=json`;
 
     const res = await fetch(url, {
       headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
       cache: 'no-store',
     });
-    if (!res.ok) return null;
+    if (!res.ok) return [];
 
     const data = await res.json();
-    const valid = (data?.items || [])
+    return (data?.items || [])
       .filter(
-        (i: { price_rur?: number; id?: number | string }) =>
-          typeof i.price_rur === 'number' && i.price_rur >= 100 && i.id
+        (i: { price_rur?: number; id?: number | string; name?: string }) =>
+          typeof i.price_rur === 'number' &&
+          i.price_rur >= 100 &&
+          i.id &&
+          isCleanGameOrSub(i.name)
       )
-      .sort(
-        (a: { price_rur: number }, b: { price_rur: number }) =>
-          a.price_rur - b.price_rur
-      );
-
-    if (valid.length > 0) {
-      return {
-        price: Math.round(valid[0].price_rur),
-        url: `https://${host}/itm/${valid[0].id}`,
+      .map((i: { price_rur: number; id: number | string }) => ({
+        price: Math.round(i.price_rur),
+        url: `https://${host}/itm/${i.id}`,
         source: 'Plati.market',
-      };
-    }
+      }));
   } catch (e) {
     console.error('Ошибка Plati.market:', e);
   }
-  return null;
+  return [];
 }
 
-// Источники 4 и 5: GGSEL и WMcentre (через витрины Digiseller)
 async function searchDigisellerPartner(
   itemName: string,
   domainParts: string[],
   sourceName: string,
   agentId: string
-): Promise<PriceResult | null> {
+): Promise<PriceResult[]> {
   const host = domainParts.join('.');
   const apiHost = ['api', 'digiseller', 'ru'].join('.');
 
   try {
     const url = `https://${apiHost}/api/products/search?query=${encodeURIComponent(
       itemName
-    )}&currency=RUR&pagesize=8&order=price_asc&lang=ru-RU&agent=${agentId}`;
+    )}&currency=RUR&pagesize=20&order=price_asc&lang=ru-RU&agent=${agentId}`;
 
     const res = await fetch(url, {
       headers: { Accept: 'application/json' },
       cache: 'no-store',
     });
-    if (!res.ok) return null;
+    if (!res.ok) return [];
 
     const data = await res.json();
     const products = data?.product || data?.products || [];
-    const valid = products.find(
-      (p: { price?: number; id?: number | string }) =>
-        typeof p.price === 'number' && p.price >= 100 && p.id
-    );
-
-    if (valid) {
-      return {
-        price: Math.round(valid.price),
-        url: `https://${host}/itm/${valid.id}`,
+    return products
+      .filter(
+        (p: { price?: number; id?: number | string; name?: string }) =>
+          typeof p.price === 'number' &&
+          p.price >= 100 &&
+          p.id &&
+          isCleanGameOrSub(p.name)
+      )
+      .map((p: { price: number; id: number | string }) => ({
+        price: Math.round(p.price),
+        url: `https://${host}/itm/${p.id}`,
         source: sourceName,
-      };
-    }
+      }));
   } catch (e) {
     console.error(`Ошибка ${sourceName}:`, e);
   }
-  return null;
+  return [];
 }
 
 export async function GET() {
@@ -207,13 +217,12 @@ export async function GET() {
   const tgHost = ['api', 'telegram', 'org'].join('.');
 
   for (const alert of alerts || []) {
-    // Запускаем поиск по всем 5 источникам одновременно
-    const [steamResults, platiResult, ggselResult, wmResult] =
+    const [steamResults, platiResults, ggselResults, wmResults] =
       await Promise.all([
         searchSteamRegions(alert.item_name, alert.payment_url, kztRate),
-        alert.payment_url ? Promise.resolve(null) : searchPlati(alert.item_name),
+        alert.payment_url ? Promise.resolve([]) : searchPlati(alert.item_name),
         alert.payment_url
-          ? Promise.resolve(null)
+          ? Promise.resolve([])
           : searchDigisellerPartner(
               alert.item_name,
               ['ggsel', 'net'],
@@ -221,7 +230,7 @@ export async function GET() {
               '639434'
             ),
         alert.payment_url
-          ? Promise.resolve(null)
+          ? Promise.resolve([])
           : searchDigisellerPartner(
               alert.item_name,
               ['wmcentre', 'net'],
@@ -230,15 +239,28 @@ export async function GET() {
             ),
       ]);
 
+    // Базовая цена в Steam (если игра есть в Steam), чтобы отсекать подозрительно дешёвый мусор
+    const minSteamPrice =
+      steamResults.length > 0
+        ? Math.min(...steamResults.map((r) => r.price))
+        : null;
+
+    const cleanMarketResults = [
+      ...platiResults,
+      ...ggselResults,
+      ...wmResults,
+    ].filter((offer) => {
+      if (minSteamPrice !== null) {
+        return offer.price >= minSteamPrice * 0.35;
+      }
+      return true;
+    });
+
     const allCandidates: PriceResult[] = [
       ...steamResults,
-      ...(platiResult ? [platiResult] : []),
-      ...(ggselResult ? [ggselResult] : []),
-      ...(wmResult ? [wmResult] : []),
-    ];
+      ...cleanMarketResults,
+    ].sort((a, b) => a.price - b.price);
 
-    // Выбираем самое дешёвое предложение из всех 5 площадок
-    allCandidates.sort((a, b) => a.price - b.price);
     const bestOffer = allCandidates[0] || null;
 
     if (bestOffer) {
