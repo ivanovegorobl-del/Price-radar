@@ -23,12 +23,36 @@ const BANNED_WORDS = [
   'пополнение',
   'dlc',
   'дополнение',
+  'макрос',
+  'macro',
+  'чит',
+  'cheat',
+  'hack',
+  'гайд',
+  'guide',
+  'скин',
+  'skin',
+  'буст',
+  'boost',
+  'валюта',
+  'coins',
 ];
 
-function isCleanGameOrSub(title?: string): boolean {
-  if (!title) return true;
+const GAME_REQUIRED_WORDS = ['steam', 'гифт', 'gift', 'ключ', 'key'];
+
+function isCleanOffer(title: string | undefined, mustBeGame: boolean): boolean {
+  if (!title) return !mustBeGame;
   const lower = title.toLowerCase();
-  return !BANNED_WORDS.some((word) => lower.includes(word));
+
+  if (BANNED_WORDS.some((word) => lower.includes(word))) {
+    return false;
+  }
+
+  if (mustBeGame) {
+    return GAME_REQUIRED_WORDS.some((word) => lower.includes(word));
+  }
+
+  return true;
 }
 
 async function getKztToRubRate(): Promise<number> {
@@ -45,7 +69,7 @@ async function getKztToRubRate(): Promise<number> {
       }
     }
   } catch {
-    // Резервный курс при недоступности ЦБ
+    // Резервный курс
   }
   return 0.19;
 }
@@ -118,11 +142,14 @@ async function searchSteamRegions(
   return results;
 }
 
-async function searchPlati(itemName: string): Promise<PriceResult[]> {
+async function searchPlati(
+  query: string,
+  mustBeGame: boolean
+): Promise<PriceResult[]> {
   const host = ['plati', 'market'].join('.');
   try {
     const url = `https://${host}/api/search.ashx?query=${encodeURIComponent(
-      itemName
+      query
     )}&pagesize=20&visibleOnly=true&response=json`;
 
     const res = await fetch(url, {
@@ -138,7 +165,7 @@ async function searchPlati(itemName: string): Promise<PriceResult[]> {
           typeof i.price_rur === 'number' &&
           i.price_rur >= 100 &&
           i.id &&
-          isCleanGameOrSub(i.name)
+          isCleanOffer(i.name, mustBeGame)
       )
       .map((i: { price_rur: number; id: number | string }) => ({
         price: Math.round(i.price_rur),
@@ -152,17 +179,18 @@ async function searchPlati(itemName: string): Promise<PriceResult[]> {
 }
 
 async function searchDigisellerPartner(
-  itemName: string,
+  query: string,
   domainParts: string[],
   sourceName: string,
-  agentId: string
+  agentId: string,
+  mustBeGame: boolean
 ): Promise<PriceResult[]> {
   const host = domainParts.join('.');
   const apiHost = ['api', 'digiseller', 'ru'].join('.');
 
   try {
     const url = `https://${apiHost}/api/products/search?query=${encodeURIComponent(
-      itemName
+      query
     )}&currency=RUR&pagesize=20&order=price_asc&lang=ru-RU&agent=${agentId}`;
 
     const res = await fetch(url, {
@@ -179,7 +207,7 @@ async function searchDigisellerPartner(
           typeof p.price === 'number' &&
           p.price >= 100 &&
           p.id &&
-          isCleanGameOrSub(p.name)
+          isCleanOffer(p.name, mustBeGame)
       )
       .map((p: { price: number; id: number | string }) => ({
         price: Math.round(p.price),
@@ -217,33 +245,47 @@ export async function GET() {
   const tgHost = ['api', 'telegram', 'org'].join('.');
 
   for (const alert of alerts || []) {
-    const [steamResults, platiResults, ggselResults, wmResults] =
-      await Promise.all([
-        searchSteamRegions(alert.item_name, alert.payment_url, kztRate),
-        alert.payment_url ? Promise.resolve([]) : searchPlati(alert.item_name),
-        alert.payment_url
-          ? Promise.resolve([])
-          : searchDigisellerPartner(
-              alert.item_name,
-              ['ggsel', 'net'],
-              'GGSEL',
-              '639434'
-            ),
-        alert.payment_url
-          ? Promise.resolve([])
-          : searchDigisellerPartner(
-              alert.item_name,
-              ['wmcentre', 'net'],
-              'WMcentre',
-              '14132'
-            ),
-      ]);
+    const normalizedQuery = alert.item_name
+      .replace(/^gta\s*5$/i, 'Grand Theft Auto V')
+      .replace(/^cs\s*2$/i, 'Counter-Strike 2');
 
-    // Базовая цена в Steam (если игра есть в Steam), чтобы отсекать подозрительно дешёвый мусор
-    const minSteamPrice =
-      steamResults.length > 0
-        ? Math.min(...steamResults.map((r) => r.price))
-        : null;
+    // Проверяем Steam (если товар там есть — это игра)
+    const steamResults = await searchSteamRegions(
+      normalizedQuery,
+      alert.payment_url,
+      kztRate
+    );
+
+    const isGame = steamResults.length > 0;
+    const marketQuery = isGame ? `${normalizedQuery} steam` : normalizedQuery;
+
+    const [platiResults, ggselResults, wmResults] = await Promise.all([
+      alert.payment_url
+        ? Promise.resolve([])
+        : searchPlati(marketQuery, isGame),
+      alert.payment_url
+        ? Promise.resolve([])
+        : searchDigisellerPartner(
+            marketQuery,
+            ['ggsel', 'net'],
+            'GGSEL',
+            '639434',
+            isGame
+          ),
+      alert.payment_url
+        ? Promise.resolve([])
+        : searchDigisellerPartner(
+            marketQuery,
+            ['wmcentre', 'net'],
+            'WMcentre',
+            '14132',
+            isGame
+          ),
+    ]);
+
+    const minSteamPrice = isGame
+      ? Math.min(...steamResults.map((r) => r.price))
+      : null;
 
     const cleanMarketResults = [
       ...platiResults,
