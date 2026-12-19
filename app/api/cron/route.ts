@@ -71,35 +71,43 @@ async function findSteamPrice(
 }
 
 async function findPlatiPrice(itemName: string): Promise<PriceResult | null> {
-  const apiHost = ['api', 'digiseller', 'ru'].join('.');
   const marketHost = ['plati', 'market'].join('.');
 
   try {
-    const apiUrl =
+    const searchUrl =
       'https://' +
-      apiHost +
-      '/api/products/search?query=' +
+      marketHost +
+      '/api/search.ashx?query=' +
       encodeURIComponent(itemName) +
-      '&currency=RUR&pagesize=5&order=price_asc&lang=ru-RU';
+      '&pagesize=10&visibleOnly=true&response=json';
 
-    const res = await fetch(apiUrl, {
-      headers: { Accept: 'application/json' },
+    const res = await fetch(searchUrl, {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'Mozilla/5.0',
+      },
       cache: 'no-store',
     });
 
     if (!res.ok) return null;
     const data = await res.json();
 
-    const products = data?.product || data?.products || [];
-    const validProduct = products.find(
-      (p: { price?: number; id?: number | string }) =>
-        typeof p.price === 'number' && p.price > 10 && p.id
-    );
+    const items = data?.items || [];
+    const validItems = items
+      .filter(
+        (item: { price_rur?: number; id?: number | string }) =>
+          typeof item.price_rur === 'number' && item.price_rur >= 100 && item.id
+      )
+      .sort(
+        (a: { price_rur: number }, b: { price_rur: number }) =>
+          a.price_rur - b.price_rur
+      );
 
-    if (validProduct) {
+    if (validItems.length > 0) {
+      const best = validItems[0];
       return {
-        price: Math.round(validProduct.price),
-        url: 'https://' + marketHost + '/itm/' + validProduct.id,
+        price: Math.round(best.price_rur),
+        url: 'https://' + marketHost + '/itm/' + best.id,
         source: 'Plati.market',
       };
     }
