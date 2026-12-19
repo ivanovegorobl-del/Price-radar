@@ -1,4 +1,3 @@
-
 'use client';
 
 import { useEffect, useState } from 'react';
@@ -22,6 +21,7 @@ export default function HomePage() {
   const [paymentUrl, setPaymentUrl] = useState('');
   const [telegramChatId, setTelegramChatId] = useState('');
   const [loading, setLoading] = useState(false);
+  const [checkingPrices, setCheckingPrices] = useState(false);
   const [fetching, setFetching] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -74,6 +74,16 @@ export default function HomePage() {
     setLoading(false);
   };
 
+  const handleCheckNow = async () => {
+    setCheckingPrices(true);
+    try {
+      await fetch('/api/cron');
+      await fetchAlerts();
+    } finally {
+      setCheckingPrices(false);
+    }
+  };
+
   const handleDeleteAlert = async (id: string) => {
     const { error } = await supabase.from('price_alerts').delete().eq('id', id);
     if (!error) {
@@ -83,14 +93,16 @@ export default function HomePage() {
 
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100 py-10 px-4">
-      <div className="max-w-3xl mx-auto space-y-8">
-        <header className="space-y-2">
+      <div className="max-w-3xl mx-auto space-y-10">
+        <header className="space-y-3">
           <div className="inline-block px-3 py-1 text-xs font-medium rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-            Деньги по условию • Без автосписаний
+            Деньги по условию • Без автосписаний и привязки карты
           </div>
-          <h1 className="text-3xl font-bold tracking-tight">Радар цен</h1>
-          <p className="text-slate-400 text-sm">
-            Задайте желаемую цену на игру, подписку или услугу. Когда цена опустится до цели, вы получите ссылку на оплату в Telegram.
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">
+            Радар цен на игры и подписки в СНГ
+          </h1>
+          <p className="text-slate-400 text-sm sm:text-base leading-relaxed">
+            Умный трекер скидок для Steam и цифровых площадок (Plati.market). Укажите желаемую цену в рублях на игру или подписку на нейросети — бот проверит стоимость и пришлёт прямую ссылку на оплату в Telegram, когда цена снизится.
           </p>
         </header>
 
@@ -107,12 +119,12 @@ export default function HomePage() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm text-slate-300 mb-1">
-                  Товар или подписка *
+                  Название игры или подписки *
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Например: Cyberpunk 2077 или ChatGPT Plus"
+                  placeholder="Например: Rust, Cyberpunk 2077 или ChatGPT Plus"
                   value={itemName}
                   onChange={(e) => setItemName(e.target.value)}
                   className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
@@ -138,12 +150,12 @@ export default function HomePage() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm text-slate-300 mb-1">
-                  Ваш Telegram ID или @username *
+                  Ваш числовой Telegram ID *
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="123456789 или @username"
+                  placeholder="Например: 8021562772 (узнать в @userinfobot)"
                   value={telegramChatId}
                   onChange={(e) => setTelegramChatId(e.target.value)}
                   className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
@@ -152,11 +164,11 @@ export default function HomePage() {
 
               <div>
                 <label className="block text-sm text-slate-300 mb-1">
-                  Ссылка на товар / оплату (необязательно)
+                  Прямая ссылка (необязательно — найдём сами)
                 </label>
                 <input
                   type="url"
-                  placeholder="https://..."
+                  placeholder="https://steampowered.com..."
                   value={paymentUrl}
                   onChange={(e) => setPaymentUrl(e.target.value)}
                   className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
@@ -173,23 +185,31 @@ export default function HomePage() {
             </button>
           </form>
         </section>
-
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
+    <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-semibold">Активные цели ({alerts.length})</h2>
-            <button
-              onClick={fetchAlerts}
-              className="text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
-            >
-              Обновить список
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                onClick={handleCheckNow}
+                disabled={checkingPrices}
+                className="text-xs px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition cursor-pointer disabled:opacity-50"
+              >
+                {checkingPrices ? 'Проверяем цены...' : 'Проверить цены сейчас'}
+              </button>
+              <button
+                onClick={fetchAlerts}
+                className="text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+              >
+                Обновить список
+              </button>
+            </div>
           </div>
 
           {fetching ? (
             <p className="text-sm text-slate-400">Загрузка целей из базы...</p>
           ) : alerts.length === 0 ? (
             <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-400">
-              Пока нет ни одной цели. Добавьте первый товар выше, чтобы проверить связь с Supabase.
+              Пока нет ни одной цели. Добавьте игру (например, Rust) или подписку (ChatGPT Plus) выше.
             </div>
           ) : (
             <div className="space-y-3">
@@ -223,7 +243,7 @@ export default function HomePage() {
                         rel="noopener noreferrer"
                         className="inline-block text-xs text-sky-400 hover:underline"
                       >
-                        Открыть страницу товара →
+                        Открыть лучшее предложение →
                       </a>
                     )}
                   </div>
@@ -239,7 +259,62 @@ export default function HomePage() {
             </div>
           )}
         </section>
+
+        <section className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 space-y-6">
+          <div className="space-y-2">
+            <h2 className="text-lg font-semibold text-slate-100">
+              Как работает «Радар цен»
+            </h2>
+            <p className="text-sm text-slate-400 leading-relaxed">
+              Сервис работает по принципу «деньги по условию»: вы не привязываете банковскую карту и не замораживаете средства на счёте. Система автоматически мониторит стоимость игр в Steam (регион РФ) и цифровых подписок на нейросети и сервисы в СНГ через Plati.market. Как только цена опускается до вашего порога, Telegram-бот отправляет уведомление со ссылкой на покупку.
+            </p>
+          </div>
+
+          <div className="space-y-4">
+            <h2 className="text-lg font-semibold text-slate-100">
+              Частые вопросы (FAQ)
+            </h2>
+
+            <div className="space-y-3 text-sm">
+              <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800/80 space-y-1">
+                <h3 className="font-medium text-slate-200">
+                  Как отследить скидку на игру в Steam в рублях?
+                </h3>
+                <p className="text-slate-400">
+                  Введите точное название игры на латинице (например, Rust или Cyberpunk 2077), укажите желаемую цену в рублях и свой Telegram ID. Радар сам найдёт игру в российском Steam и уведомит о снижении цены.
+                </p>
+              </div>
+
+              <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800/80 space-y-1">
+                <h3 className="font-medium text-slate-200">
+                  Можно ли отслеживать подписки на нейросети (ChatGPT, Claude, Midjourney)?
+                </h3>
+                <p className="text-slate-400">
+                  Да. Если товара нет в российском Steam, радар автоматически ищет минимальную цену в рублях среди проверенных продавцов цифровых подписок на Plati.market и присылает прямую ссылку на оплату.
+                </p>
+              </div>
+
+              <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800/80 space-y-1">
+                <h3 className="font-medium text-slate-200">
+                  Списываются ли деньги автоматически при срабатывании цели?
+                </h3>
+                <p className="text-slate-400">
+                  Нет. Сервис не запрашивает данные банковских карт и не удерживает средства. Вы получаете сообщение в Telegram и сами решаете, переходить ли по ссылке для оплаты.
+                </p>
+              </div>
+
+              <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800/80 space-y-1">
+                <h3 className="font-medium text-slate-200">
+                  Как узнать свой числовой Telegram ID и включить уведомления?
+                </h3>
+                <p className="text-slate-400">
+                  Откройте бота @userinfobot в Telegram, чтобы скопировать ваш числовой ID, а затем обязательно нажмите «Запустить» (/start) в диалоге с ботом @price_radafd_bot, чтобы он мог присылать вам сообщения.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
     </main>
   );
-}
+}    

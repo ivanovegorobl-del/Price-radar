@@ -6,26 +6,105 @@ const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
 
-async function getSteamPriceRub(url: string | null): Promise<number | null> {
-  if (!url) return null;
+interface PriceResult {
+  price: number;
+  url: string;
+  source: string;
+}
 
-  const match = url.match(/store\.steampowered\.com\/app\/(\d+)/i);
-  if (!match) return null;
-
-  const appId = match[1];
+async function findSteamPrice(
+  itemName: string,
+  existingUrl: string | null
+): Promise<PriceResult | null> {
+  const host = ['store', 'steampowered', 'com'].join('.');
 
   try {
-    const apiUrl = `https://steampowered.com{appId}&cc=ru&filters=price_overview`;
-    const res = await fetch(apiUrl, { cache: 'no-store' });
-    const data = await res.json();
+    let appId: string | null = null;
 
-    const priceOverview = data?.[appId]?.data?.price_overview;
+    if (existingUrl) {
+      const match = existingUrl.match(/steampowered\.com\/app\/(\d+)/i);
+      if (match) appId = match[1];
+    }
+
+    if (!appId && !existingUrl) {
+      const searchUrl =
+        'https://' +
+        host +
+        '/api/storesearch/?term=' +
+        encodeURIComponent(itemName) +
+        '&l=russian&cc=ru';
+
+      const searchRes = await fetch(searchUrl, { cache: 'no-store' });
+      const searchData = await searchRes.json();
+      const firstItem = searchData?.items?.[0];
+
+      if (firstItem?.id) {
+        appId = String(firstItem.id);
+      }
+    }
+
+    if (!appId) return null;
+
+    const detailsUrl =
+      'https://' +
+      host +
+      '/api/appdetails?appids=' +
+      appId +
+      '&cc=ru&filters=price_overview';
+
+    const detailsRes = await fetch(detailsUrl, { cache: 'no-store' });
+    const detailsData = await detailsRes.json();
+
+    const priceOverview = detailsData?.[appId]?.data?.price_overview;
     if (priceOverview && typeof priceOverview.final === 'number') {
-      // Steam отдаёт цену в копейках, переводим в рубли
-      return Math.round(priceOverview.final / 100);
+      return {
+        price: Math.round(priceOverview.final / 100),
+        url: existingUrl || 'https://' + host + '/app/' + appId,
+        source: 'Steam',
+      };
     }
   } catch (e) {
-    console.error('Ошибка получения цены Steam:', e);
+    console.error('Ошибка поиска в Steam:', e);
+  }
+
+  return null;
+}
+
+async function findPlatiPrice(itemName: string): Promise<PriceResult | null> {
+  const apiHost = ['api', 'digiseller', 'ru'].join('.');
+  const marketHost = ['plati', 'market'].join('.');
+
+  try {
+    const apiUrl =
+      'https://' +
+      apiHost +
+      '/api/products/search?query=' +
+      encodeURIComponent(itemName) +
+      '&currency=RUR&pagesize=5&order=price_asc&lang=ru-RU';
+
+    const res = await fetch(apiUrl, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    });
+
+    if (!res.ok) return null;
+    const data = await res.json();
+
+    const products = data?.product || data?.products || [];
+    const validProduct = products.find(
+      (p: { price?: number; id?: number | string }) =>
+        typeof p.price === 'number' && p.price > 10 && p.id
+    );
+
+    if (validProduct) {
+      return {
+        price: Math.round(validProduct.price),
+        url: 'https://' + marketHost + '/itm/' + validProduct.id,
+        source: 'Plati.market',
+      };
+    }
+  } catch (e) {
+    console.error('Ошибка поиска в Plati.market:', e);
   }
 
   return null;
@@ -52,36 +131,42 @@ export async function GET() {
 
   let triggeredCount = 0;
   const errors: string[] = [];
+  const tgHost = ['api', 'telegram', 'org'].join('.');
 
   for (const alert of alerts || []) {
-    // 1. Пробуем узнать реальную цену из Steam по ссылке
-    const steamPrice = await getSteamPriceRub(alert.payment_url);
+    let found = await findSteamPrice(alert.item_name, alert.payment_url);
 
-    // Если это ссылка на Steam — обновляем текущую цену в базе в любом случае
-    if (steamPrice !== null) {
+    if (!found && !alert.payment_url) {
+      found = await findPlatiPrice(alert.item_name);
+    }
+
+    if (found) {
       await supabase
         .from('price_alerts')
-        .update({ current_price: steamPrice })
+        .update({
+          current_price: found.price,
+          payment_url: found.url,
+        })
         .eq('id', alert.id);
     }
 
-    // Определяем актуальную цену для сравнения (если не Steam — берём current_price из базы)
-    const actualPrice = steamPrice ?? alert.current_price;
+    const actualPrice = found?.price ?? alert.current_price;
+    const finalUrl = found?.url ?? alert.payment_url;
+    const sourceLabel = found?.source ? ` (${found.source})` : '';
 
-    // Если актуальная цена известна и она меньше или равна целевой — шлём уведомление
     if (actualPrice !== null && actualPrice <= alert.target_price) {
       const text = [
         `🎯 *Цена достигла цели!*`,
         ``,
-        `📦 *Товар:* ${alert.item_name}`,
+        `📦 *Товар:* ${alert.item_name}${sourceLabel}`,
         `💰 *Текущая цена:* ${actualPrice} ₽ (ваша цель: ${alert.target_price} ₽)`,
-        alert.payment_url ? `🔗 [Перейти к оплате](${alert.payment_url})` : '',
+        finalUrl ? `🔗 [Перейти к оплате](${finalUrl})` : '',
       ]
         .filter(Boolean)
         .join('\n');
 
       const telegramUrl =
-        'https://' + 'api.telegram.org/bot' + botToken + '/sendMessage';
+        'https://' + tgHost + '/bot' + botToken + '/sendMessage';
 
       const tgRes = await fetch(telegramUrl, {
         method: 'POST',
