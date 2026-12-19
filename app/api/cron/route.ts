@@ -12,11 +12,34 @@ interface PriceResult {
   source: string;
 }
 
-async function findSteamPrice(
+// Актуальный курс KZT -> RUB (с резервным значением)
+async function getKztToRubRate(): Promise<number> {
+  try {
+    const host = ['www', 'cbr-xml-daily', 'ru'].join('.');
+    const res = await fetch(`https://${host}/daily_json.js`, {
+      next: { revalidate: 3600 },
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const kzt = data?.Valute?.KZT;
+      if (kzt?.Value && kzt?.Nominal) {
+        return kzt.Value / kzt.Nominal;
+      }
+    }
+  } catch {
+    // Используем резервный курс, если ЦБ РФ временно недоступен
+  }
+  return 0.19;
+}
+
+// Источники 1 и 2: Steam РФ (RUB) и Steam Казахстан (KZT -> RUB)
+async function searchSteamRegions(
   itemName: string,
-  existingUrl: string | null
-): Promise<PriceResult | null> {
+  existingUrl: string | null,
+  kztRate: number
+): Promise<PriceResult[]> {
   const host = ['store', 'steampowered', 'com'].join('.');
+  const results: PriceResult[] = [];
 
   try {
     let appId: string | null = null;
@@ -27,94 +50,135 @@ async function findSteamPrice(
     }
 
     if (!appId && !existingUrl) {
-      const searchUrl =
-        'https://' +
-        host +
-        '/api/storesearch/?term=' +
-        encodeURIComponent(itemName) +
-        '&l=russian&cc=ru';
-
+      const searchUrl = `https://${host}/api/storesearch/?term=${encodeURIComponent(
+        itemName
+      )}&l=russian&cc=kz`;
       const searchRes = await fetch(searchUrl, { cache: 'no-store' });
       const searchData = await searchRes.json();
-      const firstItem = searchData?.items?.[0];
-
-      if (firstItem?.id) {
-        appId = String(firstItem.id);
+      if (searchData?.items?.[0]?.id) {
+        appId = String(searchData.items[0].id);
       }
     }
 
-    if (!appId) return null;
+    if (!appId) return results;
 
-    const detailsUrl =
-      'https://' +
-      host +
-      '/api/appdetails?appids=' +
-      appId +
-      '&cc=ru&filters=price_overview';
+    const gameUrl = existingUrl || `https://${host}/app/${appId}`;
 
-    const detailsRes = await fetch(detailsUrl, { cache: 'no-store' });
-    const detailsData = await detailsRes.json();
+    // Параллельно запрашиваем цену в РФ и Казахстане
+    const [ruRes, kzRes] = await Promise.all([
+      fetch(
+        `https://${host}/api/appdetails?appids=${appId}&cc=ru&filters=price_overview`,
+        { cache: 'no-store' }
+      ),
+      fetch(
+        `https://${host}/api/appdetails?appids=${appId}&cc=kz&filters=price_overview`,
+        { cache: 'no-store' }
+      ),
+    ]);
 
-    const priceOverview = detailsData?.[appId]?.data?.price_overview;
-    if (priceOverview && typeof priceOverview.final === 'number') {
-      return {
-        price: Math.round(priceOverview.final / 100),
-        url: existingUrl || 'https://' + host + '/app/' + appId,
-        source: 'Steam',
-      };
+    const [ruData, kzData] = await Promise.all([ruRes.json(), kzRes.json()]);
+
+    const ruPrice = ruData?.[appId]?.data?.price_overview?.final;
+    if (typeof ruPrice === 'number') {
+      results.push({
+        price: Math.round(ruPrice / 100),
+        url: gameUrl,
+        source: 'Steam РФ',
+      });
+    }
+
+    const kzPrice = kzData?.[appId]?.data?.price_overview?.final;
+    if (typeof kzPrice === 'number') {
+      const rubFromKzt = Math.round((kzPrice / 100) * kztRate);
+      results.push({
+        price: rubFromKzt,
+        url: gameUrl,
+        source: 'Steam КЗ (~₽)',
+      });
     }
   } catch (e) {
-    console.error('Ошибка поиска в Steam:', e);
+    console.error('Ошибка Steam API:', e);
   }
 
-  return null;
+  return results;
 }
 
-async function findPlatiPrice(itemName: string): Promise<PriceResult | null> {
-  const marketHost = ['plati', 'market'].join('.');
-
+// Источник 3: Plati.market
+async function searchPlati(itemName: string): Promise<PriceResult | null> {
+  const host = ['plati', 'market'].join('.');
   try {
-    const searchUrl =
-      'https://' +
-      marketHost +
-      '/api/search.ashx?query=' +
-      encodeURIComponent(itemName) +
-      '&pagesize=10&visibleOnly=true&response=json';
+    const url = `https://${host}/api/search.ashx?query=${encodeURIComponent(
+      itemName
+    )}&pagesize=8&visibleOnly=true&response=json`;
 
-    const res = await fetch(searchUrl, {
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': 'Mozilla/5.0',
-      },
+    const res = await fetch(url, {
+      headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
       cache: 'no-store',
     });
-
     if (!res.ok) return null;
-    const data = await res.json();
 
-    const items = data?.items || [];
-    const validItems = items
+    const data = await res.json();
+    const valid = (data?.items || [])
       .filter(
-        (item: { price_rur?: number; id?: number | string }) =>
-          typeof item.price_rur === 'number' && item.price_rur >= 100 && item.id
+        (i: { price_rur?: number; id?: number | string }) =>
+          typeof i.price_rur === 'number' && i.price_rur >= 100 && i.id
       )
       .sort(
         (a: { price_rur: number }, b: { price_rur: number }) =>
           a.price_rur - b.price_rur
       );
 
-    if (validItems.length > 0) {
-      const best = validItems[0];
+    if (valid.length > 0) {
       return {
-        price: Math.round(best.price_rur),
-        url: 'https://' + marketHost + '/itm/' + best.id,
+        price: Math.round(valid[0].price_rur),
+        url: `https://${host}/itm/${valid[0].id}`,
         source: 'Plati.market',
       };
     }
   } catch (e) {
-    console.error('Ошибка поиска в Plati.market:', e);
+    console.error('Ошибка Plati.market:', e);
   }
+  return null;
+}
 
+// Источники 4 и 5: GGSEL и WMcentre (через витрины Digiseller)
+async function searchDigisellerPartner(
+  itemName: string,
+  domainParts: string[],
+  sourceName: string,
+  agentId: string
+): Promise<PriceResult | null> {
+  const host = domainParts.join('.');
+  const apiHost = ['api', 'digiseller', 'ru'].join('.');
+
+  try {
+    const url = `https://${apiHost}/api/products/search?query=${encodeURIComponent(
+      itemName
+    )}&currency=RUR&pagesize=8&order=price_asc&lang=ru-RU&agent=${agentId}`;
+
+    const res = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+
+    const data = await res.json();
+    const products = data?.product || data?.products || [];
+    const valid = products.find(
+      (p: { price?: number; id?: number | string }) =>
+        typeof p.price === 'number' && p.price >= 100 && p.id
+    );
+
+    if (valid) {
+      return {
+        price: Math.round(valid.price),
+        url: `https://${host}/itm/${valid.id}`,
+        source: sourceName,
+      };
+    }
+  } catch (e) {
+    console.error(`Ошибка ${sourceName}:`, e);
+  }
   return null;
 }
 
@@ -137,44 +201,72 @@ export async function GET() {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
+  const kztRate = await getKztToRubRate();
   let triggeredCount = 0;
   const errors: string[] = [];
   const tgHost = ['api', 'telegram', 'org'].join('.');
 
   for (const alert of alerts || []) {
-    let found = await findSteamPrice(alert.item_name, alert.payment_url);
+    // Запускаем поиск по всем 5 источникам одновременно
+    const [steamResults, platiResult, ggselResult, wmResult] =
+      await Promise.all([
+        searchSteamRegions(alert.item_name, alert.payment_url, kztRate),
+        alert.payment_url ? Promise.resolve(null) : searchPlati(alert.item_name),
+        alert.payment_url
+          ? Promise.resolve(null)
+          : searchDigisellerPartner(
+              alert.item_name,
+              ['ggsel', 'net'],
+              'GGSEL',
+              '639434'
+            ),
+        alert.payment_url
+          ? Promise.resolve(null)
+          : searchDigisellerPartner(
+              alert.item_name,
+              ['wmcentre', 'net'],
+              'WMcentre',
+              '14132'
+            ),
+      ]);
 
-    if (!found && !alert.payment_url) {
-      found = await findPlatiPrice(alert.item_name);
-    }
+    const allCandidates: PriceResult[] = [
+      ...steamResults,
+      ...(platiResult ? [platiResult] : []),
+      ...(ggselResult ? [ggselResult] : []),
+      ...(wmResult ? [wmResult] : []),
+    ];
 
-    if (found) {
+    // Выбираем самое дешёвое предложение из всех 5 площадок
+    allCandidates.sort((a, b) => a.price - b.price);
+    const bestOffer = allCandidates[0] || null;
+
+    if (bestOffer) {
       await supabase
         .from('price_alerts')
         .update({
-          current_price: found.price,
-          payment_url: found.url,
+          current_price: bestOffer.price,
+          payment_url: bestOffer.url,
         })
         .eq('id', alert.id);
     }
 
-    const actualPrice = found?.price ?? alert.current_price;
-    const finalUrl = found?.url ?? alert.payment_url;
-    const sourceLabel = found?.source ? ` (${found.source})` : '';
+    const actualPrice = bestOffer?.price ?? alert.current_price;
+    const finalUrl = bestOffer?.url ?? alert.payment_url;
+    const sourceLabel = bestOffer?.source ? ` (${bestOffer.source})` : '';
 
     if (actualPrice !== null && actualPrice <= alert.target_price) {
       const text = [
         `🎯 *Цена достигла цели!*`,
         ``,
         `📦 *Товар:* ${alert.item_name}${sourceLabel}`,
-        `💰 *Текущая цена:* ${actualPrice} ₽ (ваша цель: ${alert.target_price} ₽)`,
+        `💰 *Лучшая цена:* ${actualPrice} ₽ (ваша цель: ${alert.target_price} ₽)`,
         finalUrl ? `🔗 [Перейти к оплате](${finalUrl})` : '',
       ]
         .filter(Boolean)
         .join('\n');
 
-      const telegramUrl =
-        'https://' + tgHost + '/bot' + botToken + '/sendMessage';
+      const telegramUrl = `https://${tgHost}/bot${botToken}/sendMessage`;
 
       const tgRes = await fetch(telegramUrl, {
         method: 'POST',
@@ -206,6 +298,7 @@ export async function GET() {
 
   return NextResponse.json({
     ok: true,
+    sources: 5,
     checked: alerts?.length || 0,
     triggered: triggeredCount,
     errors,
