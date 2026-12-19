@@ -13,7 +13,14 @@ interface PriceAlert {
   status: string;
   created_at: string;
 }
-
+function getStoreName(url: string | null): string | null {
+  if (!url) return null;
+  if (url.includes('steampowered.com')) return 'Steam';
+  if (url.includes('plati.market')) return 'Plati.market';
+  if (url.includes('ggsel.net')) return 'GGSEL';
+  if (url.includes('wmcentre.net')) return 'WMcentre';
+  return 'Магазин';
+}
 export default function HomePage() {
   const [alerts, setAlerts] = useState<PriceAlert[]>([]);
   const [itemName, setItemName] = useState('');
@@ -237,14 +244,19 @@ export default function HomePage() {
                       {' • '}Telegram: <span className="text-slate-300">{alert.telegram_chat_id}</span>
                     </p>
                     {alert.payment_url && (
-                      <a
-                        href={alert.payment_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-block text-xs text-sky-400 hover:underline"
-                      >
-                        Открыть лучшее предложение →
-                      </a>
+                      <div className="flex items-center gap-2 pt-0.5">
+                        <span className="text-xs px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/20">
+                          Лучшая цена: {getStoreName(alert.payment_url)}
+                        </span>
+                        <a
+                          href={alert.payment_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs text-sky-400 hover:underline"
+                        >
+                         Перейти к покупке →
+                        </a>
+                      </div>
                     )}
                   </div>
 
