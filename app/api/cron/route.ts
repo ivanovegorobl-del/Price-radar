@@ -69,7 +69,7 @@ async function getKztToRubRate(): Promise<number> {
       }
     }
   } catch {
-    // Резервный курс
+    // Резервный курс ЦБ РФ
   }
   return 0.19;
 }
@@ -83,57 +83,60 @@ async function searchSteamRegions(
   const results: PriceResult[] = [];
 
   try {
-    let appId: string | null = null;
+    const candidateIds: string[] = [];
 
     if (existingUrl) {
       const match = existingUrl.match(/steampowered\.com\/app\/(\d+)/i);
-      if (match) appId = match[1];
+      if (match) candidateIds.push(match[1]);
     }
 
-    if (!appId && !existingUrl) {
+    if (candidateIds.length === 0 && !existingUrl) {
       const searchUrl = `https://${host}/api/storesearch/?term=${encodeURIComponent(
         itemName
       )}&l=russian&cc=kz`;
       const searchRes = await fetch(searchUrl, { cache: 'no-store' });
       const searchData = await searchRes.json();
-      if (searchData?.items?.[0]?.id) {
-        appId = String(searchData.items[0].id);
+
+      for (const item of (searchData?.items || []).slice(0, 4)) {
+        if (item?.id) candidateIds.push(String(item.id));
       }
     }
 
-    if (!appId) return results;
+    for (const appId of candidateIds) {
+      const gameUrl = existingUrl || `https://${host}/app/${appId}`;
 
-    const gameUrl = existingUrl || `https://${host}/app/${appId}`;
+      const [ruRes, kzRes] = await Promise.all([
+        fetch(
+          `https://${host}/api/appdetails?appids=${appId}&cc=ru&filters=price_overview`,
+          { cache: 'no-store' }
+        ),
+        fetch(
+          `https://${host}/api/appdetails?appids=${appId}&cc=kz&filters=price_overview`,
+          { cache: 'no-store' }
+        ),
+      ]);
 
-    const [ruRes, kzRes] = await Promise.all([
-      fetch(
-        `https://${host}/api/appdetails?appids=${appId}&cc=ru&filters=price_overview`,
-        { cache: 'no-store' }
-      ),
-      fetch(
-        `https://${host}/api/appdetails?appids=${appId}&cc=kz&filters=price_overview`,
-        { cache: 'no-store' }
-      ),
-    ]);
+      const [ruData, kzData] = await Promise.all([ruRes.json(), kzRes.json()]);
 
-    const [ruData, kzData] = await Promise.all([ruRes.json(), kzRes.json()]);
+      const ruPrice = ruData?.[appId]?.data?.price_overview?.final;
+      if (typeof ruPrice === 'number') {
+        results.push({
+          price: Math.round(ruPrice / 100),
+          url: gameUrl,
+          source: 'Steam РФ',
+        });
+      }
 
-    const ruPrice = ruData?.[appId]?.data?.price_overview?.final;
-    if (typeof ruPrice === 'number') {
-      results.push({
-        price: Math.round(ruPrice / 100),
-        url: gameUrl,
-        source: 'Steam РФ',
-      });
-    }
+      const kzPrice = kzData?.[appId]?.data?.price_overview?.final;
+      if (typeof kzPrice === 'number') {
+        results.push({
+          price: Math.round((kzPrice / 100) * kztRate),
+          url: gameUrl,
+          source: 'Steam КЗ (~₽)',
+        });
+      }
 
-    const kzPrice = kzData?.[appId]?.data?.price_overview?.final;
-    if (typeof kzPrice === 'number') {
-      results.push({
-        price: Math.round((kzPrice / 100) * kztRate),
-        url: gameUrl,
-        source: 'Steam КЗ (~₽)',
-      });
+      if (results.length > 0) break;
     }
   } catch (e) {
     console.error('Ошибка Steam API:', e);
@@ -249,7 +252,6 @@ export async function GET() {
       .replace(/^gta\s*5$/i, 'Grand Theft Auto V')
       .replace(/^cs\s*2$/i, 'Counter-Strike 2');
 
-    // Проверяем Steam (если товар там есть — это игра)
     const steamResults = await searchSteamRegions(
       normalizedQuery,
       alert.payment_url,
