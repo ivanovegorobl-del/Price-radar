@@ -336,11 +336,26 @@ export async function GET() {
     const bestOffer = allCandidates[0] || null;
 
     if (bestOffer) {
+      const existingHistory = Array.isArray(alert.price_history)
+        ? alert.price_history
+        : [];
+
+      const newPoint = {
+        price: bestOffer.price,
+        date: new Date().toLocaleDateString('ru-RU', {
+          day: '2-digit',
+          month: '2-digit',
+        }),
+      };
+
+      const updatedHistory = [...existingHistory, newPoint].slice(-20);
+
       await supabase
         .from('price_alerts')
         .update({
           current_price: bestOffer.price,
           payment_url: bestOffer.url,
+          price_history: updatedHistory,
         })
         .eq('id', alert.id);
     }
@@ -367,7 +382,7 @@ export async function GET() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           chat_id: alert.telegram_chat_id,
-          text,
+                 text,
           parse_mode: 'Markdown',
         }),
       });
