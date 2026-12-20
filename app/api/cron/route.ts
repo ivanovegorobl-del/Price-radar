@@ -23,6 +23,7 @@ const BANNED_WORDS = [
   'пополнение',
   'dlc',
   'дополнение',
+  'phantom liberty',
   'макрос',
   'macro',
   'чит',
@@ -91,13 +92,14 @@ async function searchSteamRegions(
     }
 
     if (candidateIds.length === 0 && !existingUrl) {
+      // Используем l=english&cc=kz, чтобы Steam не скрывал игры, закрытые для РФ
       const searchUrl = `https://${host}/api/storesearch/?term=${encodeURIComponent(
         itemName
-      )}&l=russian&cc=kz`;
+      )}&l=english&cc=kz`;
       const searchRes = await fetch(searchUrl, { cache: 'no-store' });
       const searchData = await searchRes.json();
 
-      for (const item of (searchData?.items || []).slice(0, 4)) {
+      for (const item of (searchData?.items || []).slice(0, 5)) {
         if (item?.id) candidateIds.push(String(item.id));
       }
     }
@@ -153,7 +155,7 @@ async function searchPlati(
   try {
     const url = `https://${host}/api/search.ashx?query=${encodeURIComponent(
       query
-    )}&pagesize=20&visibleOnly=true&response=json`;
+    )}&pagesize=50&visibleOnly=true&response=json`;
 
     const res = await fetch(url, {
       headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
@@ -194,7 +196,7 @@ async function searchDigisellerPartner(
   try {
     const url = `https://${apiHost}/api/products/search?query=${encodeURIComponent(
       query
-    )}&currency=RUR&pagesize=20&order=price_asc&lang=ru-RU&agent=${agentId}`;
+    )}&currency=RUR&pagesize=50&order=price_asc&lang=ru-RU&agent=${agentId}`;
 
     const res = await fetch(url, {
       headers: { Accept: 'application/json' },
@@ -249,6 +251,7 @@ export async function GET() {
 
   for (const alert of alerts || []) {
     const normalizedQuery = alert.item_name
+      .trim()
       .replace(/^gta\s*5$/i, 'Grand Theft Auto V')
       .replace(/^cs\s*2$/i, 'Counter-Strike 2');
 
