@@ -21,6 +21,8 @@ interface PriceAlert {
   price_history?: PricePoint[];
 }
 
+const QUICK_EXAMPLES = ['Rust', 'Cyberpunk 2077', 'ChatGPT Plus', 'Claude Pro'];
+
 function getStoreName(url: string | null): string | null {
   if (!url) return null;
   if (url.includes('steampowered.com')) return 'Steam';
@@ -96,13 +98,13 @@ function PriceChart({
     </div>
   );
 }
-
 export default function HomePage() {
   const [alerts, setAlerts] = useState<PriceAlert[]>([]);
   const [itemName, setItemName] = useState('');
   const [targetPrice, setTargetPrice] = useState('');
   const [telegramChatId, setTelegramChatId] = useState('');
   const [savedChatId, setSavedChatId] = useState('');
+  const [showManualId, setShowManualId] = useState(false);
   const [loading, setLoading] = useState(false);
   const [checkingPrices, setCheckingPrices] = useState(false);
   const [fetching, setFetching] = useState(false);
@@ -174,7 +176,13 @@ export default function HomePage() {
   const handleCreateAlert = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanId = (savedChatId || telegramChatId).trim();
-    if (!itemName.trim() || !targetPrice || !cleanId) return;
+    if (!itemName.trim() || !targetPrice) return;
+
+    if (!cleanId) {
+      setErrorMsg('Сначала привяжите Telegram по QR-коду или введите ID вручную.');
+      return;
+    }
+
     setLoading(true);
     setErrorMsg(null);
 
@@ -225,11 +233,11 @@ export default function HomePage() {
       <div className="max-w-3xl mx-auto space-y-10">
         <header className="space-y-3">
           <div className="inline-block px-3 py-1 text-xs font-medium rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-            Деньги по условию • Без автосписаний и привязки карты
+            Бесплатный трекер скидок • Уведомления в Telegram без привязки карт
           </div>
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">Радар цен на игры и подписки в СНГ</h1>
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">Радар цен на игры и подписки</h1>
           <p className="text-slate-400 text-sm sm:text-base leading-relaxed">
-            Умный трекер скидок для Steam и цифровых площадок (Plati.market, GGSEL, WMcentre). Укажите желаемую цену в рублях — бот проверит стоимость и пришлёт ссылку на оплату в Telegram.
+            Укажите желаемую цену в рублях на игру в Steam или подписку на нейросети — бот проверит 5 площадок и пришлёт прямую ссылку на самую низкую цену в Telegram.
           </p>
         </header>
 
@@ -238,25 +246,30 @@ export default function HomePage() {
           {errorMsg && <div className="mb-4 p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-sm">{errorMsg}</div>}
           <form onSubmit={handleCreateAlert} className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="relative">
-                <label className="block text-sm text-slate-300 mb-1">Название игры или подписки *</label>
-                <input
-                  type="text" required autoComplete="off"
-                  placeholder="Начните вводить: Rust, Cyber... или ChatGPT"
-                  value={itemName}
-                  onChange={(e) => { setItemName(e.target.value); setShowSuggestions(true); }}
-                  onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
-                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
-                />
+              <div className="relative space-y-2">
+                <div>
+                  <label className="block text-sm text-slate-300 mb-1">Название игры или подписки *</label>
+                  <input
+                    type="text" required autoComplete="off" placeholder="Начните вводить название..."
+                    value={itemName}
+                    onChange={(e) => { setItemName(e.target.value); setShowSuggestions(true); }}
+                    onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-slate-500">Например:</span>
+                  {QUICK_EXAMPLES.map((example) => (
+                    <button key={example} type="button" onClick={() => { setItemName(example); setShowSuggestions(false); }} className="text-[11px] px-2 py-0.5 rounded-md bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition cursor-pointer">
+                      {example}
+                    </button>
+                  ))}
+                </div>
                 {showSuggestions && suggestions.length > 0 && (
-                  <ul className="absolute z-20 left-0 right-0 mt-1 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl overflow-hidden">
+                  <ul className="absolute z-20 left-0 right-0 top-[68px] bg-slate-900 border border-slate-700 rounded-xl shadow-2xl overflow-hidden">
                     {suggestions.map((title) => (
                       <li key={title}>
-                        <button
-                          type="button"
-                          onMouseDown={() => { setItemName(title); setShowSuggestions(false); }}
-                          className="w-full text-left px-3.5 py-2 text-sm text-slate-200 hover:bg-emerald-500/20 hover:text-emerald-300 transition cursor-pointer"
-                        >
+                        <button type="button" onMouseDown={() => { setItemName(title); setShowSuggestions(false); }} className="w-full text-left px-3.5 py-2 text-sm text-slate-200 hover:bg-emerald-500/20 hover:text-emerald-300 transition cursor-pointer">
                           {title}
                         </button>
                       </li>
@@ -264,19 +277,25 @@ export default function HomePage() {
                   </ul>
                 )}
               </div>
+
               <div>
-                <label className="block text-sm text-slate-300 mb-1">Целевая цена (₽) *</label>
+                <label className="block text-sm text-slate-300 mb-1">Желаемая цена (₽) *</label>
                 <input type="number" required min="1" placeholder="1500" value={targetPrice} onChange={(e) => setTargetPrice(e.target.value)} className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500" />
               </div>
             </div>
 
             {!savedChatId ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+              <div className="space-y-2">
                 <TelegramQrAuth onLinked={(id) => handleApplyFilter(id)} />
-                <div>
-                  <label className="block text-sm text-slate-300 mb-1">Или введите Telegram ID вручную *</label>
-                  <input type="text" required placeholder="Например: 8021562772" value={telegramChatId} onChange={(e) => setTelegramChatId(e.target.value)} className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500" />
-                </div>
+                <button type="button" onClick={() => setShowManualId((prev) => !prev)} className="text-xs text-slate-400 hover:text-slate-200 underline cursor-pointer">
+                  {showManualId ? 'Скрыть ручной ввод ID' : 'У меня уже есть числовой Telegram ID (ввести вручную)'}
+                </button>
+                {showManualId && (
+                  <div className="flex gap-2 max-w-sm">
+                    <input type="text" placeholder="Например: 8021562772" value={telegramChatId} onChange={(e) => setTelegramChatId(e.target.value)} className="flex-1 rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2 text-sm focus:outline-none focus:border-emerald-500" />
+                    <button type="button" onClick={() => handleApplyFilter(telegramChatId)} className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium cursor-pointer">Войти</button>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="flex items-center justify-between bg-emerald-500/10 border border-emerald-500/25 rounded-xl px-4 py-2.5 text-xs text-emerald-300">
@@ -290,6 +309,7 @@ export default function HomePage() {
             </button>
           </form>
         </section>
+
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-semibold">Мои цели {savedChatId ? `(${alerts.length})` : ''}</h2>
@@ -305,13 +325,13 @@ export default function HomePage() {
 
           {!savedChatId ? (
             <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-6 text-center text-sm text-slate-400">
-              Отсканируйте QR-код выше или введите ваш Telegram ID, чтобы увидеть ваши отслеживаемые цели.
+              Отсканируйте QR-код выше, чтобы привязать Telegram и увидеть ваши отслеживаемые цели.
             </div>
           ) : fetching ? (
             <p className="text-sm text-slate-400">Загрузка ваших целей...</p>
           ) : alerts.length === 0 ? (
             <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-400">
-              Для Telegram ID <strong>{savedChatId}</strong> пока нет целей. Добавьте первую игру или подписку выше.
+              У вас пока нет активных целей. Выберите игру или подписку из примеров выше и поставьте на радар.
             </div>
           ) : (
             <div className="space-y-3">
@@ -346,7 +366,7 @@ export default function HomePage() {
         <section className="border-t border-slate-800 pt-8 space-y-4 text-sm text-slate-400">
           <h2 className="text-lg font-semibold text-slate-200">Как работает «Радар цен» и частые вопросы (FAQ)</h2>
           <p>
-            Сервис работает по принципу «деньги по условию»: вы не привязываете карту и не замораживаете средства. Система мониторит цены на игры в Steam (РФ и Казахстан) и подписки на нейросети (ChatGPT Plus, Claude, Midjourney) через Plati.market, GGSEL и WMcentre. Когда цена достигает цели, бот @price_radafd_bot присылает ссылку на оплату в Telegram.
+            Сервис работает без привязки банковских карт и автосписаний. Система мониторит цены на игры в Steam (РФ и Казахстан) и подписки на нейросети (ChatGPT Plus, Claude, Midjourney) через Plati.market, GGSEL и WMcentre. Когда цена достигает цели, бот @price_radafd_bot присылает ссылку на оплату в Telegram.
           </p>
         </section>
       </div>
