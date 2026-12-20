@@ -3,21 +3,11 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 
-interface PricePoint {
-  price: number;
-  date: string;
-}
-
+interface PricePoint { price: number; date: string; }
 interface PriceAlert {
-  id: string;
-  item_name: string;
-  target_price: number;
-  current_price: number | null;
-  payment_url: string | null;
-  telegram_chat_id: string;
-  status: string;
-  created_at: string;
-  price_history?: PricePoint[];
+  id: string; item_name: string; target_price: number; current_price: number | null;
+  payment_url: string | null; telegram_chat_id: string; status: string;
+  created_at: string; price_history?: PricePoint[];
 }
 
 function getStoreName(url: string | null): string | null {
@@ -34,19 +24,10 @@ function PriceChart({ history, targetPrice }: { history?: PricePoint[]; targetPr
     return <p className="text-xs text-slate-500 pt-1">График появится после 2-й проверки цены</p>;
   }
   const prices = history.map((h) => h.price);
-  const min = Math.min(...prices, targetPrice);
-  const max = Math.max(...prices, targetPrice);
-  const range = max - min || 1;
-  const w = 220, h = 44, pad = 4;
-  const points = history
-    .map((item, idx) => {
-      const x = pad + (idx / (history.length - 1)) * (w - pad * 2);
-      const y = h - pad - ((item.price - min) / range) * (h - pad * 2);
-      return `${x},${y}`;
-    })
-    .join(' ');
+  const min = Math.min(...prices, targetPrice), max = Math.max(...prices, targetPrice);
+  const range = max - min || 1, w = 220, h = 44, pad = 4;
+  const points = history.map((item, idx) => `${pad + (idx / (history.length - 1)) * (w - pad * 2)},${h - pad - ((item.price - min) / range) * (h - pad * 2)}`).join(' ');
   const targetY = h - pad - ((targetPrice - min) / range) * (h - pad * 2);
-
   return (
     <div className="pt-2 flex items-center gap-3">
       <svg width={w} height={h} className="bg-slate-950/80 rounded-lg border border-slate-800 overflow-visible">
@@ -67,65 +48,62 @@ export default function HomePage() {
   const [targetPrice, setTargetPrice] = useState('');
   const [paymentUrl, setPaymentUrl] = useState('');
   const [telegramChatId, setTelegramChatId] = useState('');
+  const [savedChatId, setSavedChatId] = useState('');
   const [loading, setLoading] = useState(false);
   const [checkingPrices, setCheckingPrices] = useState(false);
-  const [fetching, setFetching] = useState(true);
+  const [fetching, setFetching] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const fetchAlerts = async () => {
+  const fetchAlerts = async (chatIdToLoad: string) => {
+    const cleanId = chatIdToLoad.trim();
+    if (!cleanId) { setAlerts([]); return; }
     setFetching(true);
-    const { data, error } = await supabase.from('price_alerts').select('*').order('created_at', { ascending: false });
-    if (error) {
-      setErrorMsg(`Ошибка загрузки: ${error.message}`);
-    } else {
-      setAlerts(data || []);
-      setErrorMsg(null);
-    }
+    const { data, error } = await supabase.from('price_alerts').select('*').eq('telegram_chat_id', cleanId).order('created_at', { ascending: false });
+    if (error) setErrorMsg(`Ошибка загрузки: ${error.message}`);
+    else { setAlerts(data || []); setErrorMsg(null); }
     setFetching(false);
   };
 
   useEffect(() => {
-    fetchAlerts();
+    const storedId = localStorage.getItem('radar_telegram_id') || '';
+    if (storedId) { setTelegramChatId(storedId); setSavedChatId(storedId); fetchAlerts(storedId); }
   }, []);
+
+  const handleApplyFilter = (newId: string) => {
+    const cleanId = newId.trim();
+    setSavedChatId(cleanId); setTelegramChatId(cleanId);
+    if (cleanId) { localStorage.setItem('radar_telegram_id', cleanId); fetchAlerts(cleanId); }
+    else { localStorage.removeItem('radar_telegram_id'); setAlerts([]); }
+  };
 
   const handleCreateAlert = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!itemName.trim() || !targetPrice || !telegramChatId.trim()) return;
-    setLoading(true);
-    setErrorMsg(null);
-    const { error } = await supabase.from('price_alerts').insert([
-      {
-        item_name: itemName.trim(),
-        target_price: Number(targetPrice),
-        payment_url: paymentUrl.trim() || null,
-        telegram_chat_id: telegramChatId.trim(),
-        status: 'active',
-        price_history: [],
-      },
-    ]);
-    if (error) {
-      setErrorMsg(`Не удалось сохранить цель: ${error.message}`);
-    } else {
-      setItemName('');
-      setTargetPrice('');
-      setPaymentUrl('');
-      await fetchAlerts();
+    const cleanId = telegramChatId.trim();
+    if (!itemName.trim() || !targetPrice || !cleanId) return;
+    setLoading(true); setErrorMsg(null);
+    const { error } = await supabase.from('price_alerts').insert([{
+      item_name: itemName.trim(), target_price: Number(targetPrice),
+      payment_url: paymentUrl.trim() || null, telegram_chat_id: cleanId,
+      status: 'active', price_history: [],
+    }]);
+    if (error) setErrorMsg(`Не удалось сохранить цель: ${error.message}`);
+    else {
+      localStorage.setItem('radar_telegram_id', cleanId); setSavedChatId(cleanId);
+      setItemName(''); setTargetPrice(''); setPaymentUrl('');
+      await fetchAlerts(cleanId);
     }
     setLoading(false);
   };
 
   const handleCheckNow = async () => {
+    if (!savedChatId) return;
     setCheckingPrices(true);
-    try {
-      await fetch('/api/cron');
-      await fetchAlerts();
-    } finally {
-      setCheckingPrices(false);
-    }
+    try { await fetch('/api/cron'); await fetchAlerts(savedChatId); }
+    finally { setCheckingPrices(false); }
   };
 
   const handleDeleteAlert = async (id: string) => {
-    const { error } = await supabase.from('price_alerts').delete().eq('id', id);
+    const { error } = await supabase.from('price_alerts').delete().eq('id', id).eq('telegram_chat_id', savedChatId);
     if (!error) setAlerts((prev) => prev.filter((item) => item.id !== id));
   };
 
@@ -138,7 +116,7 @@ export default function HomePage() {
           </div>
           <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">Радар цен на игры и подписки в СНГ</h1>
           <p className="text-slate-400 text-sm sm:text-base leading-relaxed">
-            Умный трекер скидок для Steam и цифровых площадок (Plati.market, GGSEL, WMcentre). Укажите желаемую цену в рублях на игру или подписку на нейросети — бот проверит стоимость и пришлёт прямую ссылку на оплату в Telegram, когда цена снизится.
+            Умный трекер скидок для Steam и цифровых площадок (Plati.market, GGSEL, WMcentre). Укажите желаемую цену в рублях — бот проверит стоимость и пришлёт ссылку на оплату в Telegram, когда цена снизится.
           </p>
         </header>
 
@@ -173,37 +151,74 @@ export default function HomePage() {
         </section>
 
         <section className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-semibold">Активные цели ({alerts.length})</h2>
-            <div className="flex items-center gap-3">
-              <button onClick={handleCheckNow} disabled={checkingPrices} className="text-xs px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition cursor-pointer disabled:opacity-50">
-                {checkingPrices ? 'Проверяем цены...' : 'Проверить цены сейчас'}
-              </button>
-              <button onClick={fetchAlerts} className="text-xs text-slate-400 hover:text-slate-200 cursor-pointer">Обновить список</button>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <h2 className="text-lg font-semibold">Мои цели {savedChatId ? `(${alerts.length})` : ''}</h2>
+              {savedChatId && (
+                <button onClick={() => handleApplyFilter('')} className="text-xs px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-400 cursor-pointer">
+                  Сменить ID ({savedChatId})
+                </button>
+              )}
             </div>
+            {savedChatId && (
+              <div className="flex items-center gap-3">
+                <button onClick={handleCheckNow} disabled={checkingPrices} className="text-xs px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition cursor-pointer disabled:opacity-50">
+                  {checkingPrices ? 'Проверяем цены...' : 'Проверить цены сейчас'}
+                </button>
+                <button onClick={() => fetchAlerts(savedChatId)} className="text-xs text-slate-400 hover:text-slate-200 cursor-pointer">Обновить список</button>
+              </div>
+            )}
           </div>
 
-          {fetching ? (
-            <p className="text-sm text-slate-400">Загрузка целей из базы...</p>
+          {!savedChatId ? (
+            <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-6 space-y-3">
+              <p className="text-sm text-slate-300">Чтобы увидеть ваши отслеживаемые товары, введите ваш числовой Telegram ID (мы сохраним его в браузере):</p>
+   <div className="flex flex-col sm:flex-row gap-2 max-w-md">
+                <input
+                  type="text"
+                  placeholder="Например: 8021562772"
+                  value={telegramChatId}
+                  onChange={(e) => setTelegramChatId(e.target.value)}
+                  className="flex-1 rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleApplyFilter(telegramChatId)}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-medium cursor-pointer"
+                >
+                  Показать мои цели
+                </button>
+              </div>
+            </div>
+          ) : fetching ? (
+            <p className="text-sm text-slate-400">Загрузка ваших целей...</p>
           ) : alerts.length === 0 ? (
             <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-400">
-              Пока нет ни одной цели. Добавьте игру (например, Rust) или подписку (ChatGPT Plus) выше.
+              Для Telegram ID <strong>{savedChatId}</strong> пока нет целей. Добавьте первую игру или подписку выше.
             </div>
           ) : (
             <div className="space-y-3">
               {alerts.map((alert) => (
-                <div key={alert.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div
+                  key={alert.id}
+                  className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                >
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
                       <span className="font-medium text-slate-100">{alert.item_name}</span>
-                      <span className={`text-xs px-2 py-0.5 rounded-full ${alert.status === 'triggered' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}`}>
+                      <span
+                        className={`text-xs px-2 py-0.5 rounded-full ${
+                          alert.status === 'triggered'
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-amber-500/15 text-amber-300'
+                        }`}
+                      >
                         {alert.status === 'triggered' ? 'Цена достигнута' : 'Ожидает снижения'}
                       </span>
                     </div>
                     <p className="text-sm text-slate-400">
                       Цель: <strong className="text-emerald-400">{alert.target_price} ₽</strong>
-                       {alert.current_price !== null && ` • Текущая: ${alert.current_price} ₽`}
-                      {' • '}Telegram: <span className="text-slate-300">{alert.telegram_chat_id}</span>
+                      {alert.current_price !== null && ` • Текущая: ${alert.current_price} ₽`}
                     </p>
                     {alert.payment_url && (
                       <div className="flex items-center gap-2 pt-0.5">
@@ -239,9 +254,9 @@ export default function HomePage() {
         </section>
 
         <section className="border-t border-slate-800 pt-8 space-y-4 text-sm text-slate-400">
-          <h2 className="text-lg font-semibold text-slate-200">Как работает «Радар цен» и частые вопросы</h2>
+          <h2 className="text-lg font-semibold text-slate-200">Как работает «Радар цен» и частые вопросы (FAQ)</h2>
           <p>
-            Сервис мониторит цены в Steam (РФ и Казахстан), Plati.market, GGSEL и WMcentre без привязки карты и автосписаний. Когда цена опускается до заданного порога, Telegram-бот @price_radafd_bot присылает уведомление со ссылкой на оплату. Чтобы получать сообщения, узнайте свой ID в @userinfobot и нажмите «Запустить» (/start) в боте.
+            Сервис работает по принципу «деньги по условию»: вы не привязываете карту и не замораживаете средства. Система мониторит цены на игры в Steam (РФ и Казахстан) и подписки на нейросети (ChatGPT Plus, Claude, Midjourney) через Plati.market, GGSEL и WMcentre. Когда цена достигает цели, бот @price_radafd_bot присылает ссылку на оплату в Telegram. Чтобы получать уведомления, узнайте свой числовой ID в @userinfobot и нажмите «Запустить» (/start) в диалоге с ботом.
           </p>
         </section>
       </div>
