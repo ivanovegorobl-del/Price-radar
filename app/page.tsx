@@ -1,3 +1,4 @@
+
 'use client';
 
 import { useEffect, useState } from 'react';
@@ -53,6 +54,8 @@ export default function HomePage() {
   const [checkingPrices, setCheckingPrices] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
 
   const fetchAlerts = async (chatIdToLoad: string) => {
     const cleanId = chatIdToLoad.trim();
@@ -68,6 +71,19 @@ export default function HomePage() {
     const storedId = localStorage.getItem('radar_telegram_id') || '';
     if (storedId) { setTelegramChatId(storedId); setSavedChatId(storedId); fetchAlerts(storedId); }
   }, []);
+
+  useEffect(() => {
+    const q = itemName.trim();
+    if (q.length < 2 || !showSuggestions) { setSuggestions([]); return; }
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/suggest?q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        setSuggestions(data.suggestions || []);
+      } catch { setSuggestions([]); }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [itemName, showSuggestions]);
 
   const handleApplyFilter = (newId: string) => {
     const cleanId = newId.trim();
@@ -89,7 +105,7 @@ export default function HomePage() {
     if (error) setErrorMsg(`Не удалось сохранить цель: ${error.message}`);
     else {
       localStorage.setItem('radar_telegram_id', cleanId); setSavedChatId(cleanId);
-      setItemName(''); setTargetPrice(''); setPaymentUrl('');
+      setItemName(''); setTargetPrice(''); setPaymentUrl(''); setShowSuggestions(false);
       await fetchAlerts(cleanId);
     }
     setLoading(false);
@@ -125,9 +141,31 @@ export default function HomePage() {
           {errorMsg && <div className="mb-4 p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-sm">{errorMsg}</div>}
           <form onSubmit={handleCreateAlert} className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
+              <div className="relative">
                 <label className="block text-sm text-slate-300 mb-1">Название игры или подписки *</label>
-                <input type="text" required placeholder="Например: Rust, Cyberpunk 2077 или ChatGPT Plus" value={itemName} onChange={(e) => setItemName(e.target.value)} className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500" />
+                <input
+                  type="text" required autoComplete="off"
+                  placeholder="Начните вводить: Rust, Cyber... или ChatGPT"
+                  value={itemName}
+                  onChange={(e) => { setItemName(e.target.value); setShowSuggestions(true); }}
+                  onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
+                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                />
+                {showSuggestions && suggestions.length > 0 && (
+                  <ul className="absolute z-20 left-0 right-0 mt-1 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl overflow-hidden">
+                    {suggestions.map((title) => (
+                      <li key={title}>
+                        <button
+                          type="button"
+                          onMouseDown={() => { setItemName(title); setShowSuggestions(false); }}
+                          className="w-full text-left px-3.5 py-2 text-sm text-slate-200 hover:bg-emerald-500/20 hover:text-emerald-300 transition cursor-pointer"
+                        >
+                          {title}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
               <div>
                 <label className="block text-sm text-slate-300 mb-1">Целевая цена (₽) *</label>
@@ -173,21 +211,9 @@ export default function HomePage() {
           {!savedChatId ? (
             <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-6 space-y-3">
               <p className="text-sm text-slate-300">Чтобы увидеть ваши отслеживаемые товары, введите ваш числовой Telegram ID (мы сохраним его в браузере):</p>
-   <div className="flex flex-col sm:flex-row gap-2 max-w-md">
-                <input
-                  type="text"
-                  placeholder="Например: 8021562772"
-                  value={telegramChatId}
-                  onChange={(e) => setTelegramChatId(e.target.value)}
-                  className="flex-1 rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2 text-sm focus:outline-none focus:border-emerald-500"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleApplyFilter(telegramChatId)}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-medium cursor-pointer"
-                >
-                  Показать мои цели
-                </button>
+              <div className="flex flex-col sm:flex-row gap-2 max-w-md">
+                <input type="text" placeholder="Например: 8021562772" value={telegramChatId} onChange={(e) => setTelegramChatId(e.target.value)} className="flex-1 rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2 text-sm focus:outline-none focus:border-emerald-500" />
+                <button type="button" onClick={() => handleApplyFilter(telegramChatId)} className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-medium cursor-pointer">Показать мои цели</button>
               </div>
             </div>
           ) : fetching ? (
@@ -199,20 +225,11 @@ export default function HomePage() {
           ) : (
             <div className="space-y-3">
               {alerts.map((alert) => (
-                <div
-                  key={alert.id}
-                  className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                >
+                <div key={alert.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
                       <span className="font-medium text-slate-100">{alert.item_name}</span>
-                      <span
-                        className={`text-xs px-2 py-0.5 rounded-full ${
-                          alert.status === 'triggered'
-                            ? 'bg-emerald-500/20 text-emerald-300'
-                            : 'bg-amber-500/15 text-amber-300'
-                        }`}
-                      >
+                      <span className={`text-xs px-2 py-0.5 rounded-full ${alert.status === 'triggered' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}`}>
                         {alert.status === 'triggered' ? 'Цена достигнута' : 'Ожидает снижения'}
                       </span>
                     </div>
@@ -222,31 +239,13 @@ export default function HomePage() {
                     </p>
                     {alert.payment_url && (
                       <div className="flex items-center gap-2 pt-0.5">
-                        <span className="text-xs px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/20">
-                          Лучшая цена: {getStoreName(alert.payment_url)}
-                        </span>
-                        <a
-                          href={alert.payment_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-xs text-sky-400 hover:underline"
-                        >
-                          Перейти к покупке →
-                        </a>
+                        <span className="text-xs px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/20">Лучшая цена: {getStoreName(alert.payment_url)}</span>
+                        <a href={alert.payment_url} target="_blank" rel="noopener noreferrer" className="text-xs text-sky-400 hover:underline">Перейти к покупке →</a>
                       </div>
                     )}
-                    <PriceChart
-                      history={alert.price_history}
-                      targetPrice={alert.target_price}
-                    />
+                    <PriceChart history={alert.price_history} targetPrice={alert.target_price} />
                   </div>
-
-                  <button
-                    onClick={() => handleDeleteAlert(alert.id)}
-                    className="self-start sm:self-center text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-red-500/20 hover:text-red-300 text-slate-400 transition cursor-pointer"
-                  >
-                    Удалить
-                  </button>
+                  <button onClick={() => handleDeleteAlert(alert.id)} className="self-start sm:self-center text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-red-500/20 hover:text-red-300 text-slate-400 transition cursor-pointer">Удалить</button>
                 </div>
               ))}
             </div>
