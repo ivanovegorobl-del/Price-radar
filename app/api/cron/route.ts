@@ -12,7 +12,7 @@ interface PriceResult {
   source: string;
 }
 
-const BANNED_WORDS = [
+const ALWAYS_BANNED_WORDS = [
   'аккаунт',
   'account',
   'аренда',
@@ -21,9 +21,6 @@ const BANNED_WORDS = [
   'общий',
   'rent',
   'пополнение',
-  'dlc',
-  'дополнение',
-  'phantom liberty',
   'макрос',
   'macro',
   'чит',
@@ -39,18 +36,43 @@ const BANNED_WORDS = [
   'coins',
 ];
 
+const ADDON_WORDS = [
+  'dlc',
+  'дополнение',
+  'phantom liberty',
+  'pack',
+  'пак',
+  'bundle',
+  'набор',
+  'set',
+  'soundtrack',
+  'ost',
+  'season pass',
+];
+
 const GAME_REQUIRED_WORDS = ['steam', 'гифт', 'gift', 'ключ', 'key'];
 
-function isCleanOffer(title: string | undefined, mustBeGame: boolean): boolean {
+function isCleanOffer(
+  title: string | undefined,
+  mustBeGame: boolean,
+  userQuery: string
+): boolean {
   if (!title) return !mustBeGame;
-  const lower = title.toLowerCase();
+  const lowerTitle = title.toLowerCase();
+  const lowerQuery = userQuery.toLowerCase();
 
-  if (BANNED_WORDS.some((word) => lower.includes(word))) {
+  if (ALWAYS_BANNED_WORDS.some((word) => lowerTitle.includes(word))) {
     return false;
   }
 
+  for (const addon of ADDON_WORDS) {
+    if (lowerTitle.includes(addon) && !lowerQuery.includes(addon)) {
+      return false;
+    }
+  }
+
   if (mustBeGame) {
-    return GAME_REQUIRED_WORDS.some((word) => lower.includes(word));
+    return GAME_REQUIRED_WORDS.some((word) => lowerTitle.includes(word));
   }
 
   return true;
@@ -92,7 +114,6 @@ async function searchSteamRegions(
     }
 
     if (candidateIds.length === 0 && !existingUrl) {
-      // Используем l=english&cc=kz, чтобы Steam не скрывал игры, закрытые для РФ
       const searchUrl = `https://${host}/api/storesearch/?term=${encodeURIComponent(
         itemName
       )}&l=english&cc=kz`;
@@ -149,7 +170,8 @@ async function searchSteamRegions(
 
 async function searchPlati(
   query: string,
-  mustBeGame: boolean
+  mustBeGame: boolean,
+  originalQuery: string
 ): Promise<PriceResult[]> {
   const host = ['plati', 'market'].join('.');
   try {
@@ -170,7 +192,7 @@ async function searchPlati(
           typeof i.price_rur === 'number' &&
           i.price_rur >= 100 &&
           i.id &&
-          isCleanOffer(i.name, mustBeGame)
+          isCleanOffer(i.name, mustBeGame, originalQuery)
       )
       .map((i: { price_rur: number; id: number | string }) => ({
         price: Math.round(i.price_rur),
@@ -188,7 +210,8 @@ async function searchDigisellerPartner(
   domainParts: string[],
   sourceName: string,
   agentId: string,
-  mustBeGame: boolean
+  mustBeGame: boolean,
+  originalQuery: string
 ): Promise<PriceResult[]> {
   const host = domainParts.join('.');
   const apiHost = ['api', 'digiseller', 'ru'].join('.');
@@ -212,7 +235,7 @@ async function searchDigisellerPartner(
           typeof p.price === 'number' &&
           p.price >= 100 &&
           p.id &&
-          isCleanOffer(p.name, mustBeGame)
+          isCleanOffer(p.name, mustBeGame, originalQuery)
       )
       .map((p: { price: number; id: number | string }) => ({
         price: Math.round(p.price),
@@ -267,7 +290,7 @@ export async function GET() {
     const [platiResults, ggselResults, wmResults] = await Promise.all([
       alert.payment_url
         ? Promise.resolve([])
-        : searchPlati(marketQuery, isGame),
+        : searchPlati(marketQuery, isGame, normalizedQuery),
       alert.payment_url
         ? Promise.resolve([])
         : searchDigisellerPartner(
@@ -275,7 +298,8 @@ export async function GET() {
             ['ggsel', 'net'],
             'GGSEL',
             '639434',
-            isGame
+            isGame,
+            normalizedQuery
           ),
       alert.payment_url
         ? Promise.resolve([])
@@ -284,7 +308,8 @@ export async function GET() {
             ['wmcentre', 'net'],
             'WMcentre',
             '14132',
-            isGame
+            isGame,
+            normalizedQuery
           ),
     ]);
 
@@ -298,7 +323,7 @@ export async function GET() {
       ...wmResults,
     ].filter((offer) => {
       if (minSteamPrice !== null) {
-        return offer.price >= minSteamPrice * 0.35;
+        return offer.price >= minSteamPrice * 0.6;
       }
       return true;
     });
