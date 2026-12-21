@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { TelegramQrAuth } from '@/components/TelegramQrAuth';
+import { LiveDeals } from '@/components/LiveDeals';
 
 interface PricePoint {
   price: number;
@@ -240,7 +241,14 @@ export default function HomePage() {
             Укажите желаемую цену в рублях на игру в Steam или подписку на нейросети — бот проверит 5 площадок и пришлёт прямую ссылку на самую низкую цену в Telegram.
           </p>
         </header>
-
+<LiveDeals
+          onSelectDeal={(title, price) => {
+            setItemName(title);
+            setTargetPrice(String(price));
+            setShowSuggestions(false);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
         <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
           <h2 className="text-lg font-semibold mb-4">Новая цель отслеживания</h2>
           {errorMsg && <div className="mb-4 p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-sm">{errorMsg}</div>}
